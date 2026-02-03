@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Online Clients Monitor & Remote Command</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f9f9f9;
+        }
+
+        h1 {
+            font-size: 2em;
+            margin-bottom: 10px;
+            color: #333;
+        }
+
+        h2 {
+            font-size: 1.5em;
+            margin-top: 30px;
+            color: #555;
+        }
+
+        .online {
+            color: #28a745;
+            font-weight: bold;
+        }
+
+        .offline {
+            color: #dc3545;
+            font-weight: bold;
+        }
+
+        ul {
+            list-style: none;
+            padding: 0;
+        }
+
+        li {
+            font-size: 1.2em;
+            margin: 8px 0;
+            padding: 15px;
+            background: white;
+            border-radius: 8px;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+        }
+
+        li:hover {
+            background: #f8f9fa;
+        }
+
+        .command-section {
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            margin-top: 20px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        input[type="text"],
+        textarea {
+            width: 70%;
+            padding: 12px;
+            margin: 8px 0;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+
+        button {
+            padding: 12px 24px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            margin-right: 10px;
+        }
+
+        button:hover {
+            background: #0056b3;
+        }
+
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .result {
+            margin-top: 15px;
+            padding: 15px;
+            border-radius: 8px;
+            white-space: pre-wrap;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+
+        .result-success {
+            background: #d4edda;
+            border-left: 4px solid #28a745;
+            color: #155724;
+        }
+
+        .result-error {
+            background: #f8d7da;
+            border-left: 4px solid #dc3545;
+            color: #721c24;
+        }
+
+        .result-timeout {
+            background: #fff3cd;
+            border-left: 4px solid #ffc107;
+        }
+
+        .selected-client {
+            background: #d4edda !important;
+            border-left: 5px solid #28a745 !important;
+            box-shadow: 0 4px 8px rgba(40, 167, 69, 0.3);
+        }
+
+        .error {
+            color: #dc3545;
+            background: #f8d7da;
+            padding: 15px;
+            border-radius: 8px;
+            margin: 15px 0;
+            border-left: 4px solid #dc3545;
+        }
+
+        .status {
+            margin-bottom: 20px;
+            padding: 15px;
+            background: #d1ecf1;
+            border-radius: 8px;
+            border-left: 4px solid #17a2b8;
+        }
+
+        .results-section {
+            margin-top: 20px;
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+        }
+
+        .refresh-btn {
+            background: #28a745;
+            padding: 8px 16px;
+            font-size: 12px;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>🖥️ Connected Clients Monitor & Remote Command</h1>
+    <div id="status" class="status">Loading clients...</div>
+    <ul id="clients"></ul>
+
+    <div class="command-section">
+        <h2>🎯 Remote Command Execution</h2>
+        <div style="margin-bottom: 15px;">
+            <strong>Selected Client:</strong> <span id="selected-client"
+                style="font-weight: bold; color: #007bff;">None</span>
+        </div>
+        <input type="text" id="client-name" placeholder="Client name (auto-filled when selected)">
+        <br>
+        <textarea id="command" rows="3"
+            placeholder="Enter command to execute&#10;Windows: dir, whoami, ipconfig, netstat -an, tasklist&#10;Linux/Mac: ls, whoami, ifconfig, netstat, ps aux"></textarea>
+        <br>
+        <button onclick="sendCommand()">🚀 Send Command</button>
+        <button onclick="clearSelection()">🗑️ Clear Selection</button>
+
+        <div id="command-result" class="result" style="display: none;"></div>
+    </div>
+
+    <div class="results-section">
+        <h2>📊 Recent Command Results</h2>
+        <button class="refresh-btn" onclick="fetchResults()">🔄 Refresh Results</button>
+        <div id="results-list"></div>
+    </div>
+
+    <script>
+        const SERVER_URL = "https://online-monitor-system--sushantgyawali.replit.app";
+        let selectedClient = null;
+
+        async function fetchWithTimeout(url, options = {}, timeout = 10000) {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), timeout);
+            try {
+                const response = await fetch(url, { ...options, signal: controller.signal });
+                clearTimeout(timeoutId);
+                return response;
+            } catch (error) {
+                clearTimeout(timeoutId);
+                if (error.name === 'AbortError') throw new Error('Request timeout');
+                throw error;
+            }
+        }
+
+        async function fetchClients() {
+            const statusDiv = document.getElementById("status");
+            try {
+                const res = await fetchWithTimeout(`${SERVER_URL}/status`);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+                const data = await res.json();
+                const now = Math.floor(Date.now() / 1000);
+                const list = document.getElementById("clients");
+                list.innerHTML = "";
+
+                if (Object.keys(data).length === 0) {
+                    list.innerHTML = '<li style="justify-content: center; color: #6c757d;">No clients connected yet. Run <code>haha.py</code> on clients.</li>';
+                    statusDiv.textContent = "No clients online";
+                    return;
+                }
+
+                for (const [name, lastPing] of Object.entries(data)) {
+                    const li = document.createElement("li");
+                    const diff = now - lastPing;
+                    const statusText = diff < 15 ? "🟢 Online" : "🔴 Offline";
+
+                    li.innerHTML = `<span>${name}</span><span>${statusText}</span>`;
+                    li.className = diff < 15 ? "online" : "offline";
+
+                    if (diff < 15) {
+                        li.onclick = () => selectClient(name, li);
+                    }
+                    list.appendChild(li);
+                }
+
+                statusDiv.innerHTML = `✅ ${Object.keys(data).length} client(s) connected`;
+
+            } catch (err) {
+                document.getElementById("status").innerHTML =
+                    `<div class="error">❌ Server unreachable: ${err.message}<br><small>Check if app.py is running on Replit</small></div>`;
+            }
+        }
+
+        function selectClient(name, element) {
+            selectedClient = name;
+            document.getElementById("selected-client").textContent = name;
+            document.getElementById("client-name").value = name;
+
+            document.querySelectorAll("#clients li").forEach(li => li.classList.remove("selected-client"));
+            element.classList.add("selected-client");
+        }
+
+        function clearSelection() {
+            selectedClient = null;
+            document.getElementById("selected-client").textContent = "None";
+            document.getElementById("client-name").value = "";
+            document.querySelectorAll("#clients li").forEach(li => li.classList.remove("selected-client"));
+            document.getElementById("command-result").style.display = "none";
+        }
+
+        async function sendCommand() {
+            const clientName = document.getElementById("client-name").value.trim();
+            const command = document.getElementById("command").value.trim();
+
+            if (!clientName || !command) {
+                alert("⚠️ Please select a client and enter a command");
+                return;
+            }
+
+            const sendBtn = event.target;
+            sendBtn.disabled = true;
+            sendBtn.innerHTML = "⏳ Sending...";
+
+            try {
+                const response = await fetchWithTimeout(`${SERVER_URL}/send_command`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ client_name: clientName, command: command })
+                });
+
+                const result = await response.json();
+                document.getElementById("command-result").innerHTML =
+                    `<div class="result ${result.status === 'error' ? 'result-error' : 'result-success'}">
+Command queued successfully!<br>
+<small>Result will appear below in ~5 seconds when client pings back</small>
+                    </div>`;
+                document.getElementById("command-result").style.display = "block";
+
+            } catch (err) {
+                document.getElementById("command-result").innerHTML =
+                    `<div class="result result-error">Error: ${err.message}</div>`;
+                document.getElementById("command-result").style.display = "block";
+            } finally {
+                sendBtn.disabled = false;
+                sendBtn.innerHTML = "🚀 Send Command";
+            }
+        }
+
+        async function fetchResults() {
+            try {
+                const res = await fetchWithTimeout(`${SERVER_URL}/results`);
+                const results = await res.json();
+
+                const resultsDiv = document.getElementById("results-list");
+                if (Object.keys(results).length === 0) {
+                    resultsDiv.innerHTML = '<div style="color: #6c757d; text-align: center; padding: 20px;">No command results yet</div>';
+                    return;
+                }
+
+                let html = '';
+                for (const [client, result] of Object.entries(results)) {
+                    const statusClass = result.status === 'success' ? 'result-success' :
+                        result.status === 'error' ? 'result-error' : 'result-timeout';
+                    html += `
+                        <div class="result ${statusClass}" style="margin-bottom: 15px;">
+                            <strong>${client}</strong> | ${result.timestamp}<br>
+                            <strong>Command:</strong> <code>${result.command}</code><br>
+                            ${result.status === 'success' ?
+                            (result.stdout ? `<strong>✓ STDOUT:</strong><br><pre>${result.stdout}</pre>` : '') +
+                            (result.stderr ? `<strong>⚠️ STDERR:</strong><br><pre>${result.stderr}</pre>` : '') :
+                            `<strong>Status:</strong> ${result.status}<br><strong>Message:</strong> ${result.message || 'No output'}`
+                        }
+                            <small>Return code: ${result.returncode || 'N/A'}</small>
+                        </div>
+                    `;
+                }
+                resultsDiv.innerHTML = html;
+            } catch (err) {
+                document.getElementById("results-list").innerHTML =
+                    `<div class="error">Failed to fetch results: ${err.message}</div>`;
+            }
+        }
+
+        // Auto-refresh
+        fetchClients();
+        setInterval(fetchClients, 5000);
+        setInterval(fetchResults, 10000);  // Results every 10s
+
+        // Initial results load
+        setTimeout(fetchResults, 2000);
+    </script>
+</body>
+
+</html>
